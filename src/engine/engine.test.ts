@@ -10,7 +10,7 @@ import {
   suggestCheckout,
 } from "./darts";
 import { addTurn, createGame, endEarly, evaluateTurn, legsNeeded, rematch, replaceLastTurn, replay, resumeEarly, undoTurn } from "./game";
-import { careerStats, failedFinishStreak, gameStats } from "./stats";
+import { bandOf, careerStats, failedFinishStreak, gameStats } from "./stats";
 import type { Game, MatchSettings, Player, TurnInput } from "./types";
 
 const P = (id: string): Player => ({ id, name: id.toUpperCase(), color: "0 0% 50%" });
@@ -272,5 +272,40 @@ describe("trąbka na zakończeniu", () => {
     expect(streak()).toBe(3);
     g = play(g, t(0), d("D1")); // zamknął
     expect(streak()).toBe(0);
+  });
+});
+
+describe("rozszerzone statystyki", () => {
+  it("średnie 12/15, do 170/100, średni checkout, rozkład i czas", () => {
+    let g = createGame([P("a"), P("b")], S({ startingScore: 301 }));
+    g = { ...g, createdAt: 0 };
+    // a: 301 → 241 → 141 → 81 → 41 → zamyka D... (41 = S1 + D20)
+    g = play(g, t(60), t(0), t(100), t(0), t(60), t(0), t(40), t(0), d("S1", "D20"));
+    const v = replay(g);
+    const s = gameStats(g, v).a;
+    expect(Math.round(s.first12Avg)).toBe(65); // 60+100+60+40 / 12 lotek
+    expect(Math.round(s.first15Avg)).toBe(Math.round((301 / 14) * 3));
+    expect(Math.round(s.to170Avg)).toBe(80); // tylko 301 i 241 > 170: 60+100 / 6
+    expect(s.to100Darts).toBe(9); // 301, 241, 141
+    expect(s.checkoutAvg).toBe(41);
+    expect(s.bands[bandOf(60)]).toBe(2);
+    expect(s.bands[bandOf(0)]).toBe(0);
+    expect(gameStats(g, v).b.bands[bandOf(0)]).toBe(4);
+    expect(s.legWinPct).toBe(100);
+    const last = v.legs[0].turns[v.legs[0].turns.length - 1];
+    expect(s.durationMs).toBe(last.at);
+    // statystyki jednego lega = całego meczu (1 leg)
+    expect(gameStats(g, v, 0).a.avg).toBe(s.avg);
+    expect(gameStats(g, v, 1).a.dartsThrown).toBe(0);
+  });
+
+  it("kariera sumuje nowe pola", () => {
+    let g = createGame([P("a"), P("b")], S({ startingScore: 301 }));
+    g = play(g, t(180), t(0), t(81), t(0), d("D20"));
+    g = { ...g, finishedAt: Date.now() };
+    const c = careerStats([g, { ...g, id: "x2" }], { startingScore: "all", outMode: "all" }).find((x) => x.key === "a")!;
+    expect(c.checkoutAvg).toBe(40);
+    expect(c.bands[bandOf(180)]).toBe(2);
+    expect(c.first12Darts).toBe(14); // 3 + 3 + 1 lotka, dwa mecze
   });
 });

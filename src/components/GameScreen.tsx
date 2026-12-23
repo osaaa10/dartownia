@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import confetti from "canvas-confetti";
 import {
+  BarChart3,
   ChevronDown,
   Crosshair,
   Grid3x3,
@@ -26,6 +27,7 @@ import type { AppStore } from "../lib/store";
 import { cn, fmtNum, pl } from "../lib/util";
 import { BoardInput, KeypadInput, NumpadInput } from "./inputs";
 import { scoreClass, SizePanel } from "./SizeSettings";
+import { MatchStats } from "./StatsTable";
 import { DoublesPicker, doublesText } from "./DoublesPicker";
 import { Button, ConfirmDialog, Modal } from "./ui";
 
@@ -350,7 +352,6 @@ export function GameScreen({ store, game, onPause, onNewGame, onOpenSettings, no
       <WinnerModal
         game={game}
         view={view}
-        stats={stats}
         onRematch={() => store.startGame(rematch(game))}
         onNewGame={onNewGame}
         onUndo={doUndo}
@@ -377,6 +378,7 @@ function Scoreboard({
   onDoubles: (id: string) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [showStats, setShowStats] = useState(false);
   const leg = view.legs[view.currentLegIndex];
   const activeId = game.players[view.currentPlayerIndex]?.id;
 
@@ -457,6 +459,18 @@ function Scoreboard({
           );
         })}
       </ul>
+      {leg.turns.length > 0 || view.currentLegIndex > 0 ? (
+        <button
+          type="button"
+          onClick={() => setShowStats(true)}
+          className="flex w-full items-center justify-center gap-1.5 border-t border-line bg-surface2 py-2 text-xs font-semibold text-muted hover:text-fg"
+        >
+          <BarChart3 className="h-3.5 w-3.5" /> Statystyki meczu
+        </button>
+      ) : null}
+      <Modal open={showStats} onClose={() => setShowStats(false)} title="Statystyki meczu">
+        <MatchStats game={game} view={view} />
+      </Modal>
     </div>
   );
 }
@@ -508,14 +522,12 @@ function celebrate180(color: string) {
 function WinnerModal({
   game,
   view,
-  stats,
   onRematch,
   onNewGame,
   onUndo,
 }: {
   game: Game;
   view: GameView;
-  stats: Record<string, PlayerStats>;
   onRematch: () => void;
   onNewGame: () => void;
   onUndo: () => void;
@@ -555,13 +567,8 @@ function WinnerModal({
           {sorted.map((p) => `${p.name} ${view.legWins[p.id]}`).join(" · ")} · {pl(view.legs.length, "leg", "legi", "legów")}
         </div>
       </div>
-      <div className="mt-4 space-y-2">
-        {sorted.map((p) => (
-          <div key={p.id} className="rounded-lg border border-line bg-surface2 p-2">
-            <div className="mb-1.5 text-sm font-semibold">{p.name}</div>
-            <StatGrid s={stats[p.id]} />
-          </div>
-        ))}
+      <div className="mt-4 rounded-lg border border-line bg-surface2 p-3">
+        <MatchStats game={game} view={view} />
       </div>
       <div className="mt-4 grid grid-cols-2 gap-2">
         <Button variant="accent" onClick={onRematch}>
