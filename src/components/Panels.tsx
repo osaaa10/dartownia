@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { Flag, Play, Trash2, Trophy } from "lucide-react";
 import { describeSettings, replay, resumeEarly } from "../engine/game";
-import { careerStats, gameStats, type CareerStats, type StatsFilter } from "../engine/stats";
+import { careerStats, type CareerStats, type StatsFilter } from "../engine/stats";
 import type { Game } from "../engine/types";
 import type { AppStore } from "../lib/store";
 import { cn, fmtDate, fmtNum, pl } from "../lib/util";
 import { Dartboard } from "./Dartboard";
 import { StatGrid } from "./GameScreen";
+import { BandBars, fmtDuration, MatchStats } from "./StatsTable";
 import { Button, ConfirmDialog, Modal, SectionLabel } from "./ui";
 
 // ---------------------------------------------------------------- historia
@@ -104,7 +105,6 @@ export function HistoryPanel({ store, open, onClose }: { store: AppStore; open: 
 
 function GameDetail({ game }: { game: Game }) {
   const view = replay(game);
-  const stats = gameStats(game, view);
   return (
     <div className="space-y-3">
       <div className="text-sm text-muted">
@@ -112,22 +112,19 @@ function GameDetail({ game }: { game: Game }) {
         {pl(view.legs.length, "leg", "legi", "legów")}
         {game.endedEarly && " · zakończony przed czasem"}
       </div>
-      {game.players.map((p) => (
-        <div key={p.id} className="rounded-lg border border-line bg-surface2 p-2">
-          <div className="mb-1.5 flex items-center justify-between text-sm font-semibold">
-            <span>
-              {p.name} {view.winnerId === p.id && "🏆"}
+      {game.endedEarly && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-muted">
+          <span>Zostało:</span>
+          {game.players.map((p) => (
+            <span key={p.id}>
+              {p.name} <b className="font-mono text-fg">{view.legs[view.currentLegIndex].scores[p.id]}</b>
             </span>
-            <span className="font-score text-xl text-accent">{view.legWins[p.id]}</span>
-          </div>
-          {game.endedEarly && (
-            <div className="mb-1.5 text-xs text-muted">
-              Zostało: <b className="font-mono text-fg">{view.legs[view.currentLegIndex].scores[p.id]}</b>
-            </div>
-          )}
-          <StatGrid s={stats[p.id]} />
+          ))}
         </div>
-      ))}
+      )}
+      <div className="rounded-lg border border-line bg-surface2 p-3">
+        <MatchStats game={game} view={view} />
+      </div>
     </div>
   );
 }
@@ -311,7 +308,28 @@ function PlayerDetail({ c }: { c: CareerStats }) {
         {c.legsPlayed} · {pl(c.dartsThrown, "lotka", "lotki", "lotek")}
       </div>
       <StatGrid s={c} />
+      <div>
+        <SectionLabel>Średnie</SectionLabel>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              ["Pierwsze 12", c.first12Darts ? fmtNum(c.first12Avg) : "—"],
+              ["Pierwsze 15", c.first15Darts ? fmtNum(c.first15Avg) : "—"],
+              ["Do 170", c.to170Darts ? fmtNum(c.to170Avg) : "—"],
+              ["Do 100", c.to100Darts ? fmtNum(c.to100Avg) : "—"],
+              ["Średni checkout", c.checkoutAvg === null ? "—" : fmtNum(c.checkoutAvg)],
+              ["Czas gry", fmtDuration(c.durationMs)],
+            ] as [string, string][]
+          ).map(([l, v]) => (
+            <div key={l} className="rounded-md bg-surface px-1 py-1.5 text-center">
+              <div className="font-mono text-sm font-bold">{v}</div>
+              <div className="text-[9px] uppercase leading-tight tracking-wide text-muted">{l}</div>
+            </div>
+          ))}
+        </div>
+      </div>
       <FinishingStats s={c} />
+      <BandBars s={c} />
       {form.length > 1 && (
         <div>
           <SectionLabel>Forma (średnia w ostatnich meczach)</SectionLabel>

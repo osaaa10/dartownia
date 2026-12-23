@@ -2,6 +2,23 @@ import { canFinish, dartValue, isValidFinishDart } from "./darts";
 import { replay } from "./game";
 import type { Game, GameView, TurnResult } from "./types";
 
+/** Przedziały wyników kolejki (do rozkładu „ile razy ile rzucił”). */
+export const SCORE_BANDS = [
+  { label: "0", from: 0, to: 0 },
+  { label: "1–19", from: 1, to: 19 },
+  { label: "20+", from: 20, to: 39 },
+  { label: "40+", from: 40, to: 59 },
+  { label: "60+", from: 60, to: 79 },
+  { label: "80+", from: 80, to: 99 },
+  { label: "100+", from: 100, to: 119 },
+  { label: "120+", from: 120, to: 139 },
+  { label: "140+", from: 140, to: 159 },
+  { label: "160+", from: 160, to: 179 },
+  { label: "180", from: 180, to: 180 },
+] as const;
+
+export const bandOf = (scored: number) => SCORE_BANDS.findIndex((b) => scored >= b.from && scored <= b.to);
+
 export interface PlayerStats {
   dartsThrown: number;
   visits: number;
@@ -11,6 +28,20 @@ export interface PlayerStats {
   first9Scored: number;
   first9Darts: number;
   first9Avg: number;
+  first12Scored: number;
+  first12Darts: number;
+  first12Avg: number;
+  first15Scored: number;
+  first15Darts: number;
+  first15Avg: number;
+  /** Średnia, dopóki zostało więcej niż 170 (zanim gracz wszedł na zakończenie). */
+  to170Scored: number;
+  to170Darts: number;
+  to170Avg: number;
+  /** Średnia, dopóki zostało więcej niż 100. */
+  to100Scored: number;
+  to100Darts: number;
+  to100Avg: number;
   highestTurn: number;
   highestCheckout: number;
   c60: number; // 60–99
@@ -22,8 +53,16 @@ export interface PlayerStats {
   checkoutAttempts: number;
   checkoutHits: number;
   checkoutPct: number | null;
+  /** Suma i średnia wartość zamknięć (np. 36 = średnio zamykał 36). */
+  checkoutSum: number;
+  checkoutAvg: number | null;
+  /** Ile kolejek w każdym przedziale SCORE_BANDS (bust = 0). */
+  bands: number[];
+  /** Czas gry w ms (od startu meczu/lega do ostatniej kolejki). */
+  durationMs: number;
   legsWon: number;
   legsPlayed: number;
+  legWinPct: number | null;
   /** Najmniej lotek w wygranym legu (0 = brak). */
   bestLeg: number;
   /** Lotki rzucone w wygranych legach — do średniej lotek na leg. */
@@ -51,17 +90,30 @@ export function emptyStats(): PlayerStats {
   return {
     dartsThrown: 0, visits: 0, totalScored: 0, avg: 0,
     first9Scored: 0, first9Darts: 0, first9Avg: 0,
+    first12Scored: 0, first12Darts: 0, first12Avg: 0,
+    first15Scored: 0, first15Darts: 0, first15Avg: 0,
+    to170Scored: 0, to170Darts: 0, to170Avg: 0,
+    to100Scored: 0, to100Darts: 0, to100Avg: 0,
     highestTurn: 0, highestCheckout: 0, c60: 0, c100: 0, c140: 0, c180: 0, busts: 0,
     checkoutAttempts: 0, checkoutHits: 0, checkoutPct: null,
-    legsWon: 0, legsPlayed: 0, bestLeg: 0, dartsInWonLegs: 0, dartsPerLeg: 0,
+    checkoutSum: 0, checkoutAvg: null, bands: SCORE_BANDS.map(() => 0), durationMs: 0,
+    legsWon: 0, legsPlayed: 0, legWinPct: null, bestLeg: 0, dartsInWonLegs: 0, dartsPerLeg: 0,
     dartsAtDouble: 0, doubleHits: 0, doublePct: null, visitsPerCheckout: null, checkouts100: 0, finishes: {},
     legsUnfinished: 0, stuckOnFinish: 0, stuckScores: {}, segmentHits: {},
   };
 }
 
+const avg3 = (scored: number, darts: number) => (darts ? (scored / darts) * 3 : 0);
+
 function finalize(s: PlayerStats): PlayerStats {
-  s.avg = s.dartsThrown ? (s.totalScored / s.dartsThrown) * 3 : 0;
-  s.first9Avg = s.first9Darts ? (s.first9Scored / s.first9Darts) * 3 : 0;
+  s.avg = avg3(s.totalScored, s.dartsThrown);
+  s.first9Avg = avg3(s.first9Scored, s.first9Darts);
+  s.first12Avg = avg3(s.first12Scored, s.first12Darts);
+  s.first15Avg = avg3(s.first15Scored, s.first15Darts);
+  s.to170Avg = avg3(s.to170Scored, s.to170Darts);
+  s.to100Avg = avg3(s.to100Scored, s.to100Darts);
+  s.checkoutAvg = s.checkoutHits ? s.checkoutSum / s.checkoutHits : null;
+  s.legWinPct = s.legsPlayed ? (s.legsWon / s.legsPlayed) * 100 : null;
   s.checkoutPct = s.checkoutAttempts ? (s.checkoutHits / s.checkoutAttempts) * 100 : null;
   s.doublePct = s.dartsAtDouble ? (s.doubleHits / s.dartsAtDouble) * 100 : null;
   s.visitsPerCheckout = s.checkoutHits ? s.checkoutAttempts / s.checkoutHits : null;
@@ -83,11 +135,30 @@ function addTurn(s: PlayerStats, t: TurnResult, game: Game) {
     s.first9Scored += t.scored;
     s.first9Darts += t.dartsUsed;
   }
+  if (t.visitInLeg < 4) {
+    s.first12Scored += t.scored;
+    s.first12Darts += t.dartsUsed;
+  }
+  if (t.visitInLeg < 5) {
+    s.first15Scored += t.scored;
+    s.first15Darts += t.dartsUsed;
+  }
+  if (t.scoreBefore > 170) {
+    s.to170Scored += t.scored;
+    s.to170Darts += t.dartsUsed;
+  }
+  if (t.scoreBefore > 100) {
+    s.to100Scored += t.scored;
+    s.to100Darts += t.dartsUsed;
+  }
+  const band = bandOf(t.scored);
+  if (band >= 0) s.bands[band] += 1;
   if (canFinish(t.scoreBefore, game.settings.outMode, 3)) s.checkoutAttempts += 1;
   if (t.isCheckout) {
     s.checkoutHits += 1;
     if (t.scored > s.highestCheckout) s.highestCheckout = t.scored;
     if (t.scored >= 100) s.checkouts100 += 1;
+    s.checkoutSum += t.scored;
     const last = t.darts?.[t.darts.length - 1];
     if (last) s.finishes[last] = (s.finishes[last] ?? 0) + 1;
   }
@@ -137,12 +208,24 @@ export function failedFinishStreak(view: GameView, turn: TurnResult, out: Game["
   return n;
 }
 
-/** Statystyki wszystkich graczy w jednym meczu. */
-export function gameStats(game: Game, view: GameView = replay(game)): Record<string, PlayerStats> {
+/** Czas gry: od startu meczu (albo końca poprzedniego lega) do ostatniej kolejki. */
+function legDuration(game: Game, view: GameView, legIndex: number): number {
+  const turns = view.legs[legIndex]?.turns ?? [];
+  if (turns.length === 0) return 0;
+  const prev = legIndex > 0 ? view.legs[legIndex - 1].turns : [];
+  const start = prev.length ? prev[prev.length - 1].at : game.createdAt;
+  return Math.max(0, turns[turns.length - 1].at - start);
+}
+
+/** Statystyki wszystkich graczy w jednym meczu (albo w jednym legu, gdy podano legIndex). */
+export function gameStats(game: Game, view: GameView = replay(game), legIndex?: number): Record<string, PlayerStats> {
   const out: Record<string, PlayerStats> = {};
   for (const p of game.players) out[p.id] = emptyStats();
-  for (const leg of view.legs) {
+  for (const [li, leg] of view.legs.entries()) {
+    if (legIndex !== undefined && li !== legIndex) continue;
     if (leg.turns.length === 0) continue;
+    const dur = legDuration(game, view, li);
+    for (const p of game.players) out[p.id].durationMs += dur;
     const dartsInLeg: Record<string, number> = {};
     for (const t of leg.turns) {
       addTurn(out[t.playerId], t, game);
@@ -186,6 +269,25 @@ export function legAverage(view: GameView, playerId: string): number {
     scored += t.scored;
   }
   return darts ? (scored / darts) * 3 : 0;
+}
+
+/** Dodaje statystyki jednego meczu do sumy (kariera). Średnie liczy potem finalize(). */
+export function mergeStats(c: PlayerStats, s: PlayerStats) {
+  const sum = [
+    "dartsThrown", "visits", "totalScored", "first9Scored", "first9Darts", "first12Scored", "first12Darts",
+    "first15Scored", "first15Darts", "to170Scored", "to170Darts", "to100Scored", "to100Darts",
+    "c60", "c100", "c140", "c180", "busts", "checkoutAttempts", "checkoutHits", "checkoutSum", "durationMs",
+    "legsWon", "legsPlayed", "dartsInWonLegs", "dartsAtDouble", "doubleHits", "checkouts100",
+    "legsUnfinished", "stuckOnFinish",
+  ] as const;
+  for (const k of sum) c[k] += s[k];
+  c.highestTurn = Math.max(c.highestTurn, s.highestTurn);
+  c.highestCheckout = Math.max(c.highestCheckout, s.highestCheckout);
+  if (s.bestLeg > 0 && (c.bestLeg === 0 || s.bestLeg < c.bestLeg)) c.bestLeg = s.bestLeg;
+  s.bands.forEach((v, i) => (c.bands[i] += v));
+  for (const [k, v] of Object.entries(s.segmentHits)) c.segmentHits[k] = (c.segmentHits[k] ?? 0) + v;
+  for (const [k, v] of Object.entries(s.finishes)) c.finishes[k] = (c.finishes[k] ?? 0) + v;
+  for (const [k, v] of Object.entries(s.stuckScores)) c.stuckScores[k] = (c.stuckScores[k] ?? 0) + v;
 }
 
 // ---------- Kariera (z historii, po nazwie gracza) ----------
@@ -239,32 +341,7 @@ export function careerStats(history: Game[], f: StatsFilter): CareerStats[] {
       c.matches += 1;
       if (won) c.wins += 1;
       if (g.endedEarly) c.unfinished += 1;
-      c.dartsThrown += s.dartsThrown;
-      c.visits += s.visits;
-      c.totalScored += s.totalScored;
-      c.first9Scored += s.first9Scored;
-      c.first9Darts += s.first9Darts;
-      c.highestTurn = Math.max(c.highestTurn, s.highestTurn);
-      c.highestCheckout = Math.max(c.highestCheckout, s.highestCheckout);
-      c.c60 += s.c60;
-      c.c100 += s.c100;
-      c.c140 += s.c140;
-      c.c180 += s.c180;
-      c.busts += s.busts;
-      c.checkoutAttempts += s.checkoutAttempts;
-      c.checkoutHits += s.checkoutHits;
-      c.legsWon += s.legsWon;
-      c.legsPlayed += s.legsPlayed;
-      if (s.bestLeg > 0 && (c.bestLeg === 0 || s.bestLeg < c.bestLeg)) c.bestLeg = s.bestLeg;
-      c.dartsInWonLegs += s.dartsInWonLegs;
-      c.dartsAtDouble += s.dartsAtDouble;
-      c.doubleHits += s.doubleHits;
-      c.checkouts100 += s.checkouts100;
-      c.legsUnfinished += s.legsUnfinished;
-      c.stuckOnFinish += s.stuckOnFinish;
-      for (const [k, v] of Object.entries(s.segmentHits)) c.segmentHits[k] = (c.segmentHits[k] ?? 0) + v;
-      for (const [k, v] of Object.entries(s.finishes)) c.finishes[k] = (c.finishes[k] ?? 0) + v;
-      for (const [k, v] of Object.entries(s.stuckScores)) c.stuckScores[k] = (c.stuckScores[k] ?? 0) + v;
+      mergeStats(c, s);
       c.form.push({ at: g.finishedAt ?? g.createdAt, avg: s.avg, won });
     }
   }
